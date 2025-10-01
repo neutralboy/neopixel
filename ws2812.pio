@@ -7,10 +7,41 @@
 
 .wrap_target
 bitloop:
-    out x, 1         side 0 [T3 - 1] ;
-    jmp !x do_zero side 1 ;
+    out x, 1        side 0 [T3 - 1]  ; pull 1 bit into X, drive LOW for T3
+    jmp !x do_zero  side 1 [T1 - 1]  ; if bit==0 jump, else keep HIGH for T1
 do_one:
-    jmp !x do_zero side 1 [T1 - 1] ;
+    jmp bitloop     side 1 [T2 - 1]  ; bit==1: stay HIGH for T2 more, loop
 do_zero:
-    nop side 0 [T2 - 1] ;
+    nop             side 0 [T2 - 1]  ; bit==0: drive LOW for T2
 .wrap
+
+% c-sdk {
+#include "hardware/clocks.h"
+
+static inline void ws2812_program_init(PIO pio, uint sm, uint offset, uint pin, float freq_hz) {
+    // Pin to PIO function and output
+    pio_gpio_init(pio, pin);
+    pio_sm_set_consecutive_pindirs(pio, sm, pin, 1, true);
+
+    // IMPORTANT: use the program-specific default config so wrap bounds match .wrap_target/.wrap
+    pio_sm_config c = ws2812_program_get_default_config(offset);
+
+    // Sideset pin base
+    sm_config_set_sideset_pins(&c, pin);
+
+    // Shift MSB-first (left), autopull on 24 bits
+    sm_config_set_out_shift(&c, false /* shift_left */, true /* autopull */, 24);
+
+    // Join TX FIFOs for 8-word depth
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+
+    // Clock divider for target bit-rate (800kHz) and our 10-cycle bit timing
+    const int cycles_per_bit = ws2812_T1 + ws2812_T2 + ws2812_T3; // 2+5+3 = 10
+    float div = (float)clock_get_hz(clk_sys) / (freq_hz * cycles_per_bit);
+    sm_config_set_clkdiv(&c, div);
+
+    // Load config and start
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+%}
