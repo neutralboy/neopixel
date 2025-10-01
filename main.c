@@ -6,33 +6,32 @@
 
 #define WS2812_PIN 15
 #define NUM_PIXELS 16
-#define LENGTH 6
+#define SNAKE_LENGTH 6
+#define BRIGHTNESS_FACTOR 10
+#define ANIMATION_SPEED 0.02f
+#define REFRESH_RATE_MS 20
 
 static PIO pio;
 static uint sm;
 
 static inline void put_pixel_grb(uint32_t grb)
 {
-    // Align 24-bit GRB to MSB for left-shift output
     pio_sm_put_blocking(pio, sm, grb << 8);
 }
 
 static inline uint32_t rgb_to_grb(uint32_t rgb)
 {
-    // RGB -> GRB (datasheet requires GRB, MSB-first)
-    return ((rgb & 0x00FF00) << 8) | // R -> middle
-           ((rgb & 0xFF0000) >> 8) | // G -> top
-           (rgb & 0x0000FF);         // B -> bottom
+    return ((rgb & 0x00FF00) << 8) |
+           ((rgb & 0xFF0000) >> 8) |
+           (rgb & 0x0000FF);
 }
 
 int main()
 {
     stdio_init_all();
-    sleep_ms(2000); // time to attach serial
+    sleep_ms(2000);
 
     pio = pio0;
-
-    // Optional: start with a clean instruction memory so offset is small (e.g., 0)
     pio_clear_instruction_memory(pio);
 
     sm = pio_claim_unused_sm(pio, true);
@@ -40,56 +39,62 @@ int main()
     printf("PIO0, SM=%u, offset=%u\n", sm, offset);
 
     ws2812_program_init(pio, sm, offset, WS2812_PIN, 800000.0f);
-    
-    // Create gradient colors from red (head) to blue (tail)
-    // For 6 LEDs, we'll create a smooth gradient
-    uint32_t snake_colors[LENGTH];
-    for (int i = 0; i < LENGTH; i++)
+
+    uint8_t red_gradient[SNAKE_LENGTH];
+    uint8_t blue_gradient[SNAKE_LENGTH];
+
+    for (int i = 0; i < SNAKE_LENGTH; i++)
     {
-        // Calculate gradient: red decreases, blue increases
-        uint8_t red = 255 - (255 * i / (LENGTH - 1));
-        uint8_t blue = 255 * i / (LENGTH - 1);
-        uint32_t rgb = (red << 16) | blue;  // R in high byte, B in low byte, G=0
-        snake_colors[i] = rgb_to_grb(rgb);
+        red_gradient[i] = (255 - (255 * i / (SNAKE_LENGTH - 1))) / BRIGHTNESS_FACTOR;
+        blue_gradient[i] = (255 * i / (SNAKE_LENGTH - 1)) / BRIGHTNESS_FACTOR;
     }
-    
-    int offset_led = 0;
+
+    float snake_position = 0.0f;
+
     while (true)
     {
-        if (offset_led == NUM_PIXELS)
-            offset_led = 0;
-        for (int i = 0; i < NUM_PIXELS; i++)
+        snake_position += ANIMATION_SPEED;
+        if (snake_position >= NUM_PIXELS)
+            snake_position -= NUM_PIXELS;
+
+        for (int pixel = 0; pixel < NUM_PIXELS; pixel++)
         {
-            int snake_segment = -1;  // -1 means not part of snake
-            for (int j = 0; j < LENGTH; j++)
+            uint8_t red_value = 0;
+            uint8_t blue_value = 0;
+
+            for (int segment = 0; segment < SNAKE_LENGTH; segment++)
             {
-                int snake_pos = (offset_led + j) % NUM_PIXELS;
-                if (i == snake_pos)
+                float segment_position = snake_position + segment;
+                if (segment_position >= NUM_PIXELS)
+                    segment_position -= NUM_PIXELS;
+
+                int current_pixel = (int)segment_position;
+                float fade_amount = segment_position - current_pixel;
+
+                if (pixel == current_pixel)
                 {
-                    snake_segment = j;  // Store which segment this pixel is
-                    break;
+                    float brightness = 1.0f - fade_amount;
+                    red_value += (uint8_t)(red_gradient[segment] * brightness);
+                    blue_value += (uint8_t)(blue_gradient[segment] * brightness);
+                }
+
+                int next_pixel = (current_pixel + 1) % NUM_PIXELS;
+                if (pixel == next_pixel)
+                {
+                    red_value += (uint8_t)(red_gradient[segment] * fade_amount);
+                    blue_value += (uint8_t)(blue_gradient[segment] * fade_amount);
                 }
             }
-            if (snake_segment >= 0)
-            {
-                put_pixel_grb(snake_colors[snake_segment]);  // Use gradient color
-            }
-            else
-            {
-                put_pixel_grb(0x000000);  // Black/off
-            }
+
+            if (red_value > 51)
+                red_value = 51;
+            if (blue_value > 51)
+                blue_value = 51;
+
+            uint32_t pixel_color = (red_value << 16) | blue_value;
+            put_pixel_grb(rgb_to_grb(pixel_color));
         }
-        
-        sleep_ms(500);
-        offset_led++;
+
+        sleep_ms(REFRESH_RATE_MS);
     }
-
-    // Hold reset low time (line is low while SM stalls at next OUT with an empty FIFO)
-
-    // while (true) {
-    //     // Cycle colors
-    //     uint32_t colors[] = { 0x00FF00, 0xFF0000, 0x0000FF };
-    //     uint32_t g = rgb_to_grb(0x0000FF);
-    //         sleep_ms(500);
-    // }
 }
