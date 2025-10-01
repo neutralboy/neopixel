@@ -41,7 +41,7 @@ int main() {
            (double)clock_get_hz(clk_sys) / (800000.0 * (ws2812_T1 + ws2812_T2 + ws2812_T3)));
 
     // Send one pixel first: GREEN in RGB, convert to GRB
-    uint32_t grb = rgb_to_grb(0x00FF00);
+    uint32_t grb = rgb_to_grb(0xFF0000);
     put_pixel_grb(grb);
 
     // Send a full frame of 16 pixels (all green)
@@ -53,10 +53,7 @@ int main() {
     while (true) {
         // Cycle colors
         uint32_t colors[] = { 0x00FF00, 0xFF0000, 0x0000FF };
-        for (int c = 0; c < 3; ++c) {
-            uint32_t g = rgb_to_grb(colors[c]);
-            for (int i = 0; i < NUM_PIXELS; ++i) put_pixel_grb(g);
+        uint32_t g = rgb_to_grb(0x0000FF);
             sleep_ms(500);
-        }
     }
 }
